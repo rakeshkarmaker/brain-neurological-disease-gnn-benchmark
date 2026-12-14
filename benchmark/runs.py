@@ -63,6 +63,10 @@ class Run:
     def is_complete(self):
         return (self.directory / "completed.json").is_file()
 
+    @property
+    def includes_ablations(self):
+        return json.loads((self.directory / "run.json").read_text(encoding="utf-8")).get("term_hacl", False)
+
     def require_open(self, *, preparing=False):
         if self.is_complete:
             raise RuntimeError(f"Run {self.directory.name} is complete. Start a new run in 00_setup.ipynb.")
@@ -70,7 +74,7 @@ class Run:
             raise RuntimeError("Training has started for this run. Start a new run to rebuild its inputs.")
 
 
-def start_run():
+def start_run(*, term_hacl=False):
     root = Path(RUNS_DIR)
     sequence = root / ".sequence"
     sequence.mkdir(parents=True, exist_ok=True)
@@ -91,7 +95,9 @@ def start_run():
     for directory in (run.data, run.figures, run.reports, run.models, run.checkpoints):
         directory.mkdir()
     copyfile(Path(BASE_DIR) / "environment.yml", run.directory / "environment.yml")
-    write_json(run.directory / "run.json", {"number": number, "started_at": now.isoformat()})
+    write_json(run.directory / "run.json", {
+        "number": number, "started_at": now.isoformat(), "term_hacl": term_hacl,
+    })
     return run
 
 

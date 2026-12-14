@@ -48,19 +48,19 @@ class BenchmarkFingerprintTest(unittest.TestCase):
                 _, _, test = evaluation.benchmark_partitions(graphs, original)
                 sessions = [graph.subject_id for graph in test]
                 labels = [graph.y.item() for graph in test]
-                evaluation.record_metrics("example", original, sessions, labels, labels, labels)
+                evaluation.record_metrics("gcn", original, sessions, labels, labels, labels)
                 evaluation.benchmark_partitions(list(reversed(graphs)), original)
 
                 graphs[0].x.mul_(2)
                 with self.assertRaisesRegex(ValueError, "Benchmark inputs changed"):
                     evaluation.benchmark_partitions(graphs, original)
                 evaluation.benchmark_partitions(graphs, revised)
-                self.assertFalse((revised.reports / "example.json").exists())
+                self.assertFalse((revised.reports / "gcn.json").exists())
 
                 revised.clinical_path.write_text("ID,Age\nOAS1_0000_MR1,76\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Benchmark inputs changed"):
                     evaluation.benchmark_partitions(graphs, revised)
-                (revised.reports / "example.json").write_bytes((original.reports / "example.json").read_bytes())
+                (revised.reports / "gcn.json").write_bytes((original.reports / "gcn.json").read_bytes())
                 with self.assertRaisesRegex(ValueError, "different benchmark run"):
                     compare_models(revised)
 

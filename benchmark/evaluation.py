@@ -67,7 +67,10 @@ def benchmark_partitions(graphs, run):
     graph_digest = hashlib.sha256()
     for session, graph in sorted(by_session.items()):
         graph_digest.update(session.encode())
-        for tensor in (graph.x, graph.edge_index, graph.edge_attr):
+        tensors = (graph.x, graph.edge_index, graph.edge_attr)
+        if "hemisphere" in graph:
+            tensors += (graph.hemisphere,)
+        for tensor in tensors:
             array = tensor.detach().cpu().contiguous().numpy()
             graph_digest.update(repr((array.shape, array.dtype.str)).encode())
             graph_digest.update(array.tobytes())

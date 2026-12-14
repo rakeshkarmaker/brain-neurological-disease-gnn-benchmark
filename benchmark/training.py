@@ -34,7 +34,8 @@ def predict(model, loader, device):
     )
 
 
-def train_classifier(name, build_model, partitions, run, *, epochs=100, patience=20):
+def train_classifier(name, build_model, partitions, run, *, epochs=100, patience=20,
+                     objective=None, experiment=None):
     run.require_open()
     if epochs < 1 or patience < 1:
         raise ValueError("epochs and patience must be positive")
@@ -64,7 +65,7 @@ def train_classifier(name, build_model, partitions, run, *, epochs=100, patience
         for batch in train_loader:
             batch = batch.to(device, non_blocking=use_cuda)
             optimizer.zero_grad(set_to_none=True)
-            loss = criterion(model(batch), batch.y)
+            loss = criterion(model(batch), batch.y) if objective is None else objective(model, batch, criterion)
             loss.backward()
             optimizer.step()
 
@@ -89,6 +90,8 @@ def train_classifier(name, build_model, partitions, run, *, epochs=100, patience
         "patience": patience,
         "validation_history": validation_history,
     }
+    if experiment is not None:
+        training["experiment"] = experiment
     metrics = record_metrics(name, run, *predict(model, test_loader, device), training=training)
     print(f"{name} test metrics (checkpoint epoch {best_epoch}): {metrics}")
     return metrics

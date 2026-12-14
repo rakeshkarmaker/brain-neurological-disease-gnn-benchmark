@@ -20,8 +20,24 @@ class RegionalMLP(nn.Module):
         return self.layers((regions - self.mean) / self.scale)
 
 
+class TopologicalEdgeReweighting(nn.Module):
+    """Learn symmetric positive multipliers of the atlas-distance edge weights."""
+
+    def __init__(self, in_channels):
+        super().__init__()
+        self.scorer = nn.Sequential(nn.Linear(2 * in_channels + 1, 32), nn.ReLU(), nn.Linear(32, 1))
+        nn.init.zeros_(self.scorer[-1].weight)
+        nn.init.zeros_(self.scorer[-1].bias)
+
+    def forward(self, x, edge_index, edge_weight):
+        source, target = x[edge_index[0]], x[edge_index[1]]
+        features = torch.cat((source + target, (source - target).abs(), edge_weight[:, None]), dim=1)
+        multiplier = 2 * self.scorer(features).squeeze(1).sigmoid()
+        return edge_weight * multiplier
+
+
 class BrainGCN(nn.Module):
-    def __init__(self, in_channels=1, graph_features=0, dropout=0.5):
+    def __init__(self, in_channels=1, graph_features=0, dropout=0.5, *, term=False):
         super().__init__()
         self.convs = nn.ModuleList([
             GCNConv(in_channels, 64), GCNConv(64, 64), GCNConv(64, 64),
@@ -32,16 +48,23 @@ class BrainGCN(nn.Module):
         if graph_features:
             self.feature_branch = nn.Sequential(nn.Linear(graph_features, 32), nn.ReLU())
         self.classifier = nn.Linear(128 + (32 if graph_features else 0), 2)
+        self.edge_reweighting = TopologicalEdgeReweighting(in_channels) if term else None
 
     def forward(self, data):
+        logits, _ = self.forward_with_embeddings(data)
+        return logits
+
+    def forward_with_embeddings(self, data):
         x = data.x
         weights = data.edge_attr.reshape(-1)
+        if self.edge_reweighting is not None:
+            weights = self.edge_reweighting(x, data.edge_index, weights)
         for conv, norm in zip(self.convs, self.norms):
             x = self.dropout(norm(conv(x, data.edge_index, edge_weight=weights)).relu())
         embedding = torch.cat([global_mean_pool(x, data.batch), global_max_pool(x, data.batch)], dim=1)
         if self.feature_branch is not None:
             embedding = torch.cat([embedding, self.feature_branch(data.graph_features)], dim=1)
-        return self.classifier(embedding)
+        return self.classifier(embedding), x
 
 
 class BrainGAT(nn.Module):

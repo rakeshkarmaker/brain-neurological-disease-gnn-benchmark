@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from benchmark.ablation import ABLATION_MODELS
 from benchmark.evaluation import SEED, participant_id
 from benchmark.runs import write_json
 
@@ -27,10 +28,11 @@ BOOTSTRAP_DRAWS = 2000
 NEURAL_MODELS = {"gcn", "gat", "regional_mlp", "gcn_regional_summary", "gcn_clinical"}
 
 
-def missing_artifacts(run, reported_models):
+def missing_artifacts(run):
     artifacts = [
         run.clinical_path, run.graph_path, run.data / "graph_exclusions.csv",
         run.data / "dataset_info.json", run.data / "aal_spm12.nii.gz",
+        run.reports / "model_comparison.csv",
         *(run.figures / name for name in (
             "basic_analysis.png", "template_connectivity_matrix.png", "connectivity_matrix.png",
             "graph_structure.png", "node_features_distribution.png", "brain_regions.png",
@@ -40,16 +42,23 @@ def missing_artifacts(run, reported_models):
         *(run.models / f"{name}.pkl" for name in sorted(
             (MODEL_TITLES.keys() - NEURAL_MODELS) | {"gcn_regional_summary_scaler", "gcn_clinical_preprocessing"}
         )),
+        *(run.reports / f"{name}.json" for name in MODEL_TITLES),
     ]
-    missing_reports = [f"reports/{name}.json" for name in sorted(MODEL_TITLES.keys() - set(reported_models))]
-    return missing_reports + [
+    if run.includes_ablations:
+        artifacts.extend([
+            run.reports / "ablation_comparison.csv",
+            run.figures / "ablation_comparison.png", run.figures / "ablation_comparison.pdf",
+            *(run.reports / f"{name}.json" for name in ABLATION_MODELS),
+            *(run.checkpoints / f"{name}.pt" for name in ABLATION_MODELS),
+        ])
+    return [
         path.relative_to(run.directory).as_posix() for path in artifacts
         if not path.is_file() or path.stat().st_size == 0
     ]
 
 
-def participant_intervals(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
-    """Stratified percentile intervals for session-level metrics on a fixed holdout."""
+def participant_scores(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
+    """Resample participant confusion tables in a deterministic order within each class."""
     tables = {}
     for row in rows:
         participant = participant_id(row["session_id"])
@@ -73,13 +82,21 @@ def participant_intervals(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
     tn, fp, fn, tp = bootstrapped.T
     balanced = (tn / (tn + fp) + tp / (tp + fn)) / 2
     macro_f1 = (2 * tn / (2 * tn + fp + fn) + 2 * tp / (2 * tp + fp + fn)) / 2
-    return {metric: np.quantile(values, [0.025, 0.975]) for metric, values in (
-        ("balanced_accuracy", balanced), ("macro_f1", macro_f1),
-    )}
+    return {"balanced_accuracy": balanced, "macro_f1": macro_f1}
 
 
-def compare_models(run):
-    summary_path = run.reports / "model_comparison.csv"
+def participant_intervals(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
+    """Stratified percentile intervals for session-level metrics on a fixed holdout."""
+    return {metric: np.quantile(scores, [0.025, 0.975])
+            for metric, scores in participant_scores(rows, draws=draws, seed=seed).items()}
+
+
+def compare_models(run, *, ablations=False):
+    if ablations and not run.includes_ablations:
+        raise ValueError("Select an extended OASIS-1 run to compare the 07 notebooks.")
+    basename = "ablation_comparison" if ablations else "model_comparison"
+    model_names = ABLATION_MODELS if ablations else MODEL_TITLES
+    summary_path = run.reports / f"{basename}.csv"
     if run.is_complete:
         return pd.read_csv(summary_path), []
     manifest_path = run.reports / "split_manifest.json"
@@ -90,8 +107,11 @@ def compare_models(run):
     n_sessions = len(expected)
     n_participants = len({participant_id(session) for session, _ in expected})
     summaries = []
-    for path in sorted(run.reports.glob("*.json")):
-        if path.stem == "split_manifest":
+    reference = None
+    reference_points = None
+    for name in model_names:
+        path = run.reports / f"{name}.json"
+        if not path.is_file():
             continue
         result = json.loads(path.read_text(encoding="utf-8"))
         if result.get("benchmark_id") != run.directory.name:
@@ -107,9 +127,20 @@ def compare_models(run):
                 "accuracy", "balanced_accuracy", "macro_f1", "roc_auc", "average_precision",
             )},
         }
-        for metric, (lower, upper) in participant_intervals(rows).items():
-            summary[f"{metric}_lower_95"] = lower
-            summary[f"{metric}_upper_95"] = upper
+        distributions = participant_scores(rows)
+        for metric, scores in distributions.items():
+            summary[f"{metric}_lower_95"], summary[f"{metric}_upper_95"] = np.quantile(scores, [0.025, 0.975])
+        if ablations:
+            if name == "ablation_baseline":
+                reference = distributions
+                reference_points = {metric: summary[metric] for metric in distributions}
+            if reference is None:
+                raise ValueError("Run 07_a first to provide the matched baseline for paired differences.")
+            for metric, scores in distributions.items():
+                summary[f"{metric}_delta"] = summary[metric] - reference_points[metric]
+                lower, upper = np.quantile(scores - reference[metric], [0.025, 0.975])
+                summary[f"{metric}_delta_lower_95"] = lower
+                summary[f"{metric}_delta_upper_95"] = upper
         summaries.append(summary)
 
     if not summaries:
@@ -117,15 +148,16 @@ def compare_models(run):
     summary = pd.DataFrame(summaries)
     run.require_open()
     summary.to_csv(summary_path, index=False)
-    plot_comparison(summary, run.figures)
-    missing = missing_artifacts(run, summary["model"])
-    if not missing:
+    plot_comparison(summary, run.figures, basename=basename, ablations=ablations)
+    missing = missing_artifacts(run)
+    if not missing and (ablations or not run.includes_ablations):
         write_json(run.directory / "completed.json", {"completed_at": datetime.now().astimezone().isoformat()})
     return summary, missing
 
 
-def plot_comparison(summary, output_dir):
-    labels = [MODEL_TITLES.get(name, name.replace("_", " ")) for name in summary["model"]]
+def plot_comparison(summary, output_dir, *, basename, ablations):
+    names = {name: options[2] for name, options in ABLATION_MODELS.items()} if ablations else MODEL_TITLES
+    labels = [names[name] for name in summary["model"]]
     rows = np.arange(len(labels))
     subtitle = (
         f"{summary['test_sessions'].iloc[0]} sessions from {summary['test_participants'].iloc[0]} held-out participants"
@@ -149,7 +181,8 @@ def plot_comparison(summary, output_dir):
         footer = fig.add_subplot(grid[1, :])
         footer.axis("off")
         footer.text(0, 0.5, subtitle, fontsize=9, va="center", transform=footer.transAxes)
-        fig.suptitle("OASIS-1 holdout model comparison", fontsize=14, fontweight="bold")
-        fig.savefig(output_dir / "model_comparison.png", dpi=200, facecolor="white")
-        fig.savefig(output_dir / "model_comparison.pdf", facecolor="white")
+        title = "OASIS-1 TERM and HACL ablation" if ablations else "OASIS-1 holdout model comparison"
+        fig.suptitle(title, fontsize=14, fontweight="bold")
+        fig.savefig(output_dir / f"{basename}.png", dpi=200, facecolor="white")
+        fig.savefig(output_dir / f"{basename}.pdf", facecolor="white")
         plt.close(fig)

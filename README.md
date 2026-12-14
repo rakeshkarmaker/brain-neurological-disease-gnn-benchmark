@@ -35,7 +35,15 @@ Put the OASIS-1 metadata at `data/oasis1/oasis_cross-sectional.csv` and each pre
 | `5a_HybridModel.ipynb` | GCN with a second branch for regional intensity summaries |
 | `5b_HybridModel.ipynb` | Clinical-only logistic regression and GCN with a separate branch for demographics and morphometry |
 
-Run `06_Model_Comparison.ipynb` after training to generate the comparison table and figures. It marks the run complete after the required data, figures, reports, models, and checkpoints are present. It lists missing artifacts when a run is still open. Opening a completed run in the comparison notebook displays its saved results.
+Run `06_Model_Comparison.ipynb` after training to generate the main comparison table and figures. It finalizes a baseline-only run once the required artifacts are in place. New runs include the TERM and HACL continuation by default and stay open until the `08` comparison. To run only the original benchmark, set `INCLUDE_TERM_HACL = False` in `00_setup.ipynb`.
+
+## OASIS-1 TERM and HACL continuation
+
+Run `07_a_GCN_Reference.ipynb`, `07_b_GCN_TERM.ipynb`, `07_c_GCN_HACL.ipynb`, and `07_d_GCN_TERM_HACL.ipynb` after `06` without starting a new run. They share the existing OASIS-1 atlas graphs, participant split, model backbone, and training protocol. The four variants isolate the fixed-atlas reference, TERM alone, HACL alone, and both together.
+
+TERM learns symmetric, positive multipliers on the existing atlas-distance edges. HACL uses the AAL left and right labels and adds a diagnosis-conditioned auxiliary loss with weight 0.3. This is the OASIS-1 adaptation of the hypotheses in `research_assumption.md`. The graphs use structural MRI features and a shared atlas topology.
+
+Run `08_TERM_HACL_Comparison.ipynb` to export the ablation CSV, PNG, and PDF into the same run folder. The CSV includes paired participant-bootstrap differences from the matched GCN for balanced accuracy and macro F1. The notebook finalizes the run when the main comparison and all four ablations have their required outputs.
 
 ## Evaluation and artifacts
 
