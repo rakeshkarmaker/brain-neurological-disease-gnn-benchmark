@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from torch_geometric.data import Data
 
-from benchmark import evaluation
+from benchmark import evaluation, runs
 from benchmark.imaging import uncovered_regions
 from benchmark.reporting import compare_models
 
@@ -31,7 +31,7 @@ class AtlasCoverageTest(unittest.TestCase):
 
 
 class BenchmarkFingerprintTest(unittest.TestCase):
-    def test_changed_graphs_and_metadata_have_separate_results(self):
+    def test_run_rejects_changed_inputs_and_reports_from_other_runs(self):
         graphs = [
             Data(
                 x=torch.ones((2, 1)), edge_index=torch.tensor([[0, 1], [1, 0]]),
@@ -40,25 +40,42 @@ class BenchmarkFingerprintTest(unittest.TestCase):
             for i in range(60)
         ]
         with TemporaryDirectory() as directory:
-            root = Path(directory)
-            metadata = root / "metadata.csv"
-            metadata.write_text("ID,Age\nOAS1_0000_MR1,75\n", encoding="utf-8")
-            with patch.object(evaluation, "RESULTS_DIR", root), patch.object(evaluation, "CLINICAL_PATH", metadata):
-                (_, _, test), original = evaluation.benchmark_partitions(graphs)
+            with patch.object(runs, "RUNS_DIR", directory):
+                original = runs.start_run()
+                revised = runs.start_run()
+                for run in (original, revised):
+                    run.clinical_path.write_text("ID,Age\nOAS1_0000_MR1,75\n", encoding="utf-8")
+                _, _, test = evaluation.benchmark_partitions(graphs, original)
                 sessions = [graph.subject_id for graph in test]
                 labels = [graph.y.item() for graph in test]
                 evaluation.record_metrics("example", original, sessions, labels, labels, labels)
-                _, reordered = evaluation.benchmark_partitions(list(reversed(graphs)))
-                self.assertEqual(original, reordered)
+                evaluation.benchmark_partitions(list(reversed(graphs)), original)
 
                 graphs[0].x.mul_(2)
-                _, revised_graphs = evaluation.benchmark_partitions(graphs)
-                self.assertNotEqual(original, revised_graphs)
-                self.assertFalse((revised_graphs / "example.json").exists())
+                with self.assertRaisesRegex(ValueError, "Benchmark inputs changed"):
+                    evaluation.benchmark_partitions(graphs, original)
+                evaluation.benchmark_partitions(graphs, revised)
+                self.assertFalse((revised.reports / "example.json").exists())
 
-                metadata.write_text("ID,Age\nOAS1_0000_MR1,76\n", encoding="utf-8")
-                _, revised_metadata = evaluation.benchmark_partitions(graphs)
-                self.assertNotEqual(revised_graphs, revised_metadata)
-                (revised_metadata / "example.json").write_bytes((original / "example.json").read_bytes())
+                revised.clinical_path.write_text("ID,Age\nOAS1_0000_MR1,76\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Benchmark inputs changed"):
+                    evaluation.benchmark_partitions(graphs, revised)
+                (revised.reports / "example.json").write_bytes((original.reports / "example.json").read_bytes())
                 with self.assertRaisesRegex(ValueError, "different benchmark run"):
-                    compare_models(revised_metadata)
+                    compare_models(revised)
+
+    def test_completed_run_is_read_only_and_next_run_increments(self):
+        with TemporaryDirectory() as directory, patch.object(runs, "RUNS_DIR", directory):
+            first = runs.start_run()
+            (first.figures / "sample.png").write_bytes(b"first run")
+            runs.write_json(first.directory / "completed.json", {"completed_at": "test"})
+            with patch.dict("os.environ", {"OASIS_RUN_ID": first.directory.name}):
+                self.assertEqual(runs.select_run(writable=False), first)
+                with self.assertRaisesRegex(RuntimeError, "is complete"):
+                    runs.select_run()
+            with patch.dict("os.environ", {"OASIS_RUN_ID": ""}):
+                second = runs.start_run()
+                self.assertRegex(second.directory.name, r"^0002_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
+                self.assertEqual(runs.select_run(), second)
+            self.assertEqual((first.figures / "sample.png").read_bytes(), b"first run")
+            self.assertFalse((second.figures / "sample.png").exists())

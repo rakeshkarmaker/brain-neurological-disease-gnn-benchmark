@@ -5,17 +5,10 @@ import os
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.abspath(os.path.expanduser(os.environ.get("OASIS_DATA_ROOT", os.path.join(BASE_DIR, "data"))))
 OASIS_DIR = os.path.join(DATA_DIR, "oasis1")
-PROCESSED_DIR = os.path.join(DATA_DIR, "processed")
-RESULTS_DIR = os.path.join(BASE_DIR, "results")
-MODELS_DIR = os.path.join(BASE_DIR, "models")
+RUNS_DIR = os.path.abspath(os.path.expanduser(os.environ.get("OASIS_RUNS_ROOT", os.path.join(BASE_DIR, "runs"))))
 
 # OASIS-specific paths
 OASIS_CSV_PATH = os.path.join(OASIS_DIR, "oasis_cross-sectional.csv")
-
-def create_output_directories():
-    for directory in (PROCESSED_DIR, RESULTS_DIR, MODELS_DIR):
-        os.makedirs(directory, exist_ok=True)
-
 
 def get_subject_paths(subject_id):
     subject_dir = os.path.join(OASIS_DIR, subject_id)

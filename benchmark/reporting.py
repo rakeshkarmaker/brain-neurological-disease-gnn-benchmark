@@ -1,5 +1,6 @@
 """Compare held-out model results with participant-level resampling."""
 
+from datetime import datetime
 import json
 
 import matplotlib.pyplot as plt
@@ -7,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from benchmark.evaluation import SEED, participant_id
+from benchmark.runs import write_json
 
 METRIC_TITLES = {"balanced_accuracy": "Balanced accuracy", "macro_f1": "Macro F1"}
 MODEL_TITLES = {
@@ -22,6 +24,28 @@ MODEL_TITLES = {
     "svm": "Regional SVM",
 }
 BOOTSTRAP_DRAWS = 2000
+NEURAL_MODELS = {"gcn", "gat", "regional_mlp", "gcn_regional_summary", "gcn_clinical"}
+
+
+def missing_artifacts(run, reported_models):
+    artifacts = [
+        run.clinical_path, run.graph_path, run.data / "graph_exclusions.csv",
+        run.data / "dataset_info.json", run.data / "aal_spm12.nii.gz",
+        *(run.figures / name for name in (
+            "basic_analysis.png", "template_connectivity_matrix.png", "connectivity_matrix.png",
+            "graph_structure.png", "node_features_distribution.png", "brain_regions.png",
+            "graph_properties.png", "model_comparison.png", "model_comparison.pdf",
+        )),
+        *(run.checkpoints / f"{name}.pt" for name in sorted(NEURAL_MODELS)),
+        *(run.models / f"{name}.pkl" for name in sorted(
+            (MODEL_TITLES.keys() - NEURAL_MODELS) | {"gcn_regional_summary_scaler", "gcn_clinical_preprocessing"}
+        )),
+    ]
+    missing_reports = [f"reports/{name}.json" for name in sorted(MODEL_TITLES.keys() - set(reported_models))]
+    return missing_reports + [
+        path.relative_to(run.directory).as_posix() for path in artifacts
+        if not path.is_file() or path.stat().st_size == 0
+    ]
 
 
 def participant_intervals(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
@@ -54,23 +78,23 @@ def participant_intervals(rows, *, draws=BOOTSTRAP_DRAWS, seed=SEED):
     )}
 
 
-def compare_models(output_dir):
-    manifest = json.loads((output_dir / "split_manifest.json").read_text(encoding="utf-8"))
-    if "input_fingerprints" not in manifest:
-        raise ValueError("This cohort predates input fingerprinting. Rerun the model notebooks.")
+def compare_models(run):
+    summary_path = run.reports / "model_comparison.csv"
+    if run.is_complete:
+        return pd.read_csv(summary_path), []
+    manifest_path = run.reports / "split_manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError("Run the model notebooks before generating the comparison.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected = [(session, manifest["labels"][session]) for session in manifest["splits"]["test"]]
     n_sessions = len(expected)
     n_participants = len({participant_id(session) for session, _ in expected})
     summaries = []
-    legacy_reports = []
-    for path in sorted(output_dir.glob("*.json")):
+    for path in sorted(run.reports.glob("*.json")):
         if path.stem == "split_manifest":
             continue
         result = json.loads(path.read_text(encoding="utf-8"))
-        if "test_predictions" not in result or "benchmark_id" not in result:
-            legacy_reports.append(path.stem)
-            continue
-        if result["benchmark_id"] != output_dir.name:
+        if result.get("benchmark_id") != run.directory.name:
             raise ValueError(f"{path.name} came from a different benchmark run")
         rows = result["test_predictions"]
         if sorted((row["session_id"], row["label"]) for row in rows) != expected:
@@ -91,9 +115,13 @@ def compare_models(output_dir):
     if not summaries:
         raise ValueError("Run at least one model notebook to generate held-out predictions.")
     summary = pd.DataFrame(summaries)
-    summary.to_csv(output_dir / "model_comparison.csv", index=False)
-    plot_comparison(summary, output_dir)
-    return summary, legacy_reports
+    run.require_open()
+    summary.to_csv(summary_path, index=False)
+    plot_comparison(summary, run.figures)
+    missing = missing_artifacts(run, summary["model"])
+    if not missing:
+        write_json(run.directory / "completed.json", {"completed_at": datetime.now().astimezone().isoformat()})
+    return summary, missing
 
 
 def plot_comparison(summary, output_dir):

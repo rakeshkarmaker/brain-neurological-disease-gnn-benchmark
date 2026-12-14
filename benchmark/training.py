@@ -7,14 +7,14 @@ from sklearn.metrics import f1_score
 import torch
 from torch_geometric.loader import DataLoader
 
-from benchmark.evaluation import GRAPH_PATH, SEED, model_path, record_metrics
+from benchmark.evaluation import SEED, record_metrics
 
 
-def load_graphs():
-    if not GRAPH_PATH.is_file():
-        raise FileNotFoundError(f"Run 02_Graph_Construction.ipynb to create {GRAPH_PATH}")
+def load_graphs(run):
+    if not run.graph_path.is_file():
+        raise FileNotFoundError(f"Run 02_Graph_Construction.ipynb to create {run.graph_path}")
     # This artifact contains PyG objects and must come from the local construction notebook.
-    return torch.load(GRAPH_PATH, map_location="cpu", weights_only=False)
+    return torch.load(run.graph_path, map_location="cpu", weights_only=False)
 
 
 def predict(model, loader, device):
@@ -34,7 +34,8 @@ def predict(model, loader, device):
     )
 
 
-def train_classifier(name, build_model, partitions, output_dir, *, epochs=100, patience=20):
+def train_classifier(name, build_model, partitions, run, *, epochs=100, patience=20):
+    run.require_open()
     if epochs < 1 or patience < 1:
         raise ValueError("epochs and patience must be positive")
     random.seed(SEED)
@@ -79,7 +80,8 @@ def train_classifier(name, build_model, partitions, output_dir, *, epochs=100, p
             break
 
     model.load_state_dict(best_state)
-    torch.save(best_state, model_path(output_dir, name, "pt"))
+    run.require_open()
+    torch.save(best_state, run.checkpoints / f"{name}.pt")
     training = {
         "device": str(device),
         "best_epoch": best_epoch,
@@ -87,6 +89,6 @@ def train_classifier(name, build_model, partitions, output_dir, *, epochs=100, p
         "patience": patience,
         "validation_history": validation_history,
     }
-    metrics = record_metrics(name, output_dir, *predict(model, test_loader, device), training=training)
+    metrics = record_metrics(name, run, *predict(model, test_loader, device), training=training)
     print(f"{name} test metrics (checkpoint epoch {best_epoch}): {metrics}")
     return metrics

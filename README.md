@@ -23,10 +23,10 @@ Put the OASIS-1 metadata at `data/oasis1/oasis_cross-sectional.csv` and each pre
 
 ## Run the notebooks
 
-1. Open `notebooks/00_setup.ipynb` to check imports, hardware, and input locations.
+1. Run `notebooks/00_setup.ipynb` to check the environment and start a numbered run. Leave `START_NEW_RUN = True` for a new run or set it to `False` to resume the latest open run.
 2. Run `01_Data_Exploration.ipynb` to prepare metadata. The target uses CDR 0 as the negative class and valid CDR values above 0 as the positive class. Sessions with missing or invalid CDR are excluded.
 3. Run `02_Graph_Construction.ipynb` to extract regional means and build graphs. The first run may download the AAL atlas. Run `02b_Graph_Visualization.ipynb` to inspect the shared atlas adjacency.
-4. Run the comparison notebooks listed below. Start each from a fresh kernel and run all cells.
+4. Run the model notebooks listed below. Start each from a fresh kernel and run all cells. They use the latest run folder by default.
 
 | Notebook | Models |
 | --- | --- |
@@ -35,17 +35,31 @@ Put the OASIS-1 metadata at `data/oasis1/oasis_cross-sectional.csv` and each pre
 | `5a_HybridModel.ipynb` | GCN with a second branch for regional intensity summaries |
 | `5b_HybridModel.ipynb` | Clinical-only logistic regression and GCN with a separate branch for demographics and morphometry |
 
-Run `06_Model_Comparison.ipynb` after training to generate the comparison table and figures.
+Run `06_Model_Comparison.ipynb` after training to generate the comparison table and figures. It marks the run complete after the required data, figures, reports, models, and checkpoints are present. It lists missing artifacts when a run is still open. Opening a completed run in the comparison notebook displays its saved results.
 
 ## Evaluation and artifacts
 
 The models use the same seeded, stratified participant splits. Twenty percent of participants are held out for testing. Validation uses twenty percent of the remaining participants. Sessions from the same participant stay in the same split. Fits for scaling and imputation use the training split. Neural models select checkpoints by validation macro F1.
 
-Graph construction requires every atlas-region voxel center to fall inside the scan's field of view. It records missing scans and incomplete coverage in `data/processed/graph_exclusions.csv` or the corresponding directory under `OASIS_DATA_ROOT`. This checks spatial coverage using the NIfTI affines. Check anatomical registration separately by overlaying the atlas on representative input scans.
+Graph construction requires every atlas-region voxel center to fall inside the scan's field of view. It records missing scans and incomplete coverage in the run's `data/graph_exclusions.csv`. This checks spatial coverage using the NIfTI affines. Check anatomical registration separately by overlaying the atlas on representative input scans.
 
-Find the split manifest and per-model accuracy, balanced accuracy, macro F1, ROC AUC, average precision, and confusion matrix in `results/benchmark/<cohort-id>/`. Model reports include held-out predictions, package versions, and validation history for neural models. Model files and fitted preprocessing are in `models/benchmark/<cohort-id>/`.
+Each run gets its own folder under `runs/`, named with a counter and the local date and time. The folder also contains an environment snapshot and timestamps with the time zone offset.
 
-The comparison notebook exports `model_comparison.csv`, `model_comparison.png`, and `model_comparison.pdf`. Balanced accuracy and macro F1 include 95% percentile bootstrap intervals from 2,000 draws. Each draw resamples participants within label groups and retains all their test sessions together. The intervals describe holdout sampling variation for the fitted models. Changed graphs, clinical metadata, or recorded package versions create a new cohort folder. After upgrading from older reports, rerun graph construction and the model notebooks, then select the new cohort in the comparison notebook.
+```text
+runs/0001_2026-12-14_15-30-00/
+├── run.json
+├── completed.json
+├── environment.yml
+├── data/         # Processed metadata, atlas, graphs, and QC exclusions
+├── figures/      # Images, interactive HTML, and comparison PDF
+├── reports/      # Split manifest, predictions, metrics, and comparison CSV
+├── models/       # Classical models and fitted preprocessing
+└── checkpoints/  # Best neural weights selected on validation data
+```
+
+Set `OASIS_RUNS_ROOT` before opening the notebooks to save runs somewhere else. To revisit a particular run or work on more than one open run, set `OASIS_RUN_ID` in the kernel environment to its exact folder name. Clear that variable to return to the latest run. Completed runs are read-only through the notebook workflow. The original OASIS scans remain in the shared input directory.
+
+The comparison exports `model_comparison.csv`, `model_comparison.png`, and `model_comparison.pdf`. Balanced accuracy and macro F1 include 95% percentile bootstrap intervals from 2,000 draws. Each draw resamples participants within label groups and retains all their test sessions together. The intervals describe holdout sampling variation for the fitted models. Once model training starts, start a new run to change graphs, clinical metadata, or recorded package versions.
 
 The evaluation is an internal OASIS-1 holdout. Existing plots, checkpoints, and reports elsewhere in the repository were produced by earlier experiments.
 
@@ -53,6 +67,6 @@ The comparison workflow and graph training updates used guidance from [Kassis, A
 
 ## Contributing
 
-Open a focused pull request that describes the affected experiment and the notebooks you ran. Include the cohort ID when reporting metrics and keep OASIS data and subject-level outputs out of commits.
+Open a focused pull request that describes the affected experiment and the notebooks you ran. Include the run ID when reporting metrics and keep OASIS data and subject-level outputs out of commits.
 
-Run the reporting regression test with `python -m unittest discover -s tests`.
+Run the benchmark regression tests with `python -m unittest discover -s tests`.

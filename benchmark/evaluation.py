@@ -3,10 +3,7 @@
 import hashlib
 from importlib.metadata import version
 import json
-from os import fdopen
-from pathlib import Path
 import re
-from tempfile import mkstemp
 
 import numpy as np
 from sklearn.metrics import (
@@ -19,25 +16,10 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-from config.paths import MODELS_DIR, PROCESSED_DIR, RESULTS_DIR
+from benchmark.runs import write_json
 
 SEED = 42
-GRAPH_PATH = Path(PROCESSED_DIR) / "oasis_labeled_graphs.pt"
-CLINICAL_PATH = Path(PROCESSED_DIR) / "oasis_processed_metadata.csv"
 VERSIONED_PACKAGES = ("numpy", "pandas", "scikit-learn", "torch", "torch-geometric")
-
-
-def write_json(path, payload):
-    # Publish complete reports even when training and reporting run in separate kernels.
-    descriptor, filename = mkstemp(dir=path.parent)
-    temporary = Path(filename)
-    try:
-        with fdopen(descriptor, mode="w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, sort_keys=True, allow_nan=False)
-            handle.write("\n")
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def participant_id(session_id):
@@ -75,7 +57,8 @@ def split_sessions(labels_by_session):
     return splits
 
 
-def benchmark_partitions(graphs):
+def benchmark_partitions(graphs, run):
+    run.require_open()
     by_session = {graph.subject_id: graph for graph in graphs}
     if len(by_session) != len(graphs):
         raise ValueError("Duplicate graph session IDs")
@@ -94,28 +77,22 @@ def benchmark_partitions(graphs):
         "splits": splits,
         "input_fingerprints": {
             "graphs_sha256": graph_digest.hexdigest(),
-            "clinical_sha256": hashlib.sha256(CLINICAL_PATH.read_bytes()).hexdigest() if CLINICAL_PATH.is_file() else None,
+            "clinical_sha256": hashlib.sha256(run.clinical_path.read_bytes()).hexdigest(),
         },
         "package_versions": {name: version(name) for name in VERSIONED_PACKAGES},
     }
-    run_id = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()[:12]
-    output_dir = Path(RESULTS_DIR) / "benchmark" / run_id
-    output_dir.mkdir(parents=True, exist_ok=True)
-    write_json(output_dir / "split_manifest.json", manifest)
-    return (
-        tuple([by_session[s] for s in splits[name]] for name in ("train", "validation", "test")),
-        output_dir,
-    )
+    manifest_path = run.reports / "split_manifest.json"
+    if manifest_path.is_file():
+        if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+            raise ValueError("Benchmark inputs changed. Start a new run in 00_setup.ipynb.")
+    else:
+        write_json(manifest_path, manifest)
+    return tuple([by_session[s] for s in splits[name]] for name in ("train", "validation", "test"))
 
 
-def model_path(output_dir, name, suffix):
-    directory = Path(MODELS_DIR) / "benchmark" / output_dir.name
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{name}.{suffix}"
-
-
-def record_metrics(name, output_dir, sessions, labels, predictions, scores, *, training=None):
-    manifest = json.loads((output_dir / "split_manifest.json").read_text(encoding="utf-8"))
+def record_metrics(name, run, sessions, labels, predictions, scores, *, training=None):
+    run.require_open()
+    manifest = json.loads((run.reports / "split_manifest.json").read_text(encoding="utf-8"))
     test_sessions = manifest["splits"]["test"]
     rows = sorted(zip(sessions, labels, predictions, scores, strict=True))
     if [row[0] for row in rows] != test_sessions:
@@ -135,7 +112,7 @@ def record_metrics(name, output_dir, sessions, labels, predictions, scores, *, t
     }
     report = {
         **metrics,
-        "benchmark_id": output_dir.name,
+        "benchmark_id": run.directory.name,
         "test_predictions": [
             {"session_id": session, "label": int(label), "prediction": int(prediction), "score": float(score)}
             for session, label, prediction, score in rows
@@ -144,5 +121,5 @@ def record_metrics(name, output_dir, sessions, labels, predictions, scores, *, t
     }
     if training is not None:
         report["training"] = training
-    write_json(output_dir / f"{name}.json", report)
+    write_json(run.reports / f"{name}.json", report)
     return metrics
