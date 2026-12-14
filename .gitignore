@@ -77,6 +77,8 @@ env.bak/
 venv.bak/
 
 # Dataset files and folders
+models/benchmark/
+results/benchmark/
 data/
 datasets/
 *.csv

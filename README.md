@@ -1,163 +1,58 @@
 # Brain Neurological Disease GNN Benchmark
 
-![License](https://img.shields.io/badge/license-MIT-blue)
+This repository compares classifiers for CDR-defined dementia status in OASIS-1. The experiment uses regional gray-matter measurements from preprocessed structural T1 MRI. All sessions share a graph whose edges are based on distances between regions of the AAL SPM12 atlas.
 
-## Overview
+## Setup
 
-This repository provides a **benchmark framework for brain neurological disease detection using Graph Neural Networks (GNNs)**. By leveraging **functional connectivity matrices** derived from fMRI data, this project explores various GNN architectures, hybrid models, and ensemble strategies to improve disease classification and **cross-site generalization**.
+The Conda environment uses Python 3.12 and pins the libraries used by the notebooks. On Windows and Linux it installs the CPU build of PyTorch 2.12.1 by default.
 
-The goal is to create a **reproducible, extensible, and research-oriented framework** for exploring graph-based methods in neuroscience.
-
----
-
-## Motivation
-
-Neurological disease detection is challenging due to:
-
-* Small sample sizes
-* High-dimensional brain connectivity data
-* Variability across imaging sites and scanners
-
-Graph-based models can naturally capture **relationships between brain regions**, providing richer representations than traditional ML or CNN approaches.
-
-This project benchmarks **GNNs, hybrid GNN+ML/CNN models, and ensemble techniques** to assess performance, generalizability, and robustness.
-
----
-
-## Features
-
-* Standardized **brain parcellation using the AAL atlas**.
-* Functional connectivity matrix computation via **Pearson correlation**.
-* Multiple GNN architectures: **GCN, GAT, GraphSAGE, etc.**
-* Hybrid pipelines: **GNN + ML/CNN combinations**
-* Ensemble strategies for improved generalization.
-* **Cross-site evaluation** to measure robustness across different datasets.
-* Preprocessing and analysis notebooks for visualization and reproducibility.
-
----
-
-## Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/rakeshkarmaker/brain-neurological-disease-gnn-benchmark.git
-cd brain-neurological-disease-gnn-benchmark
-
-# Install dependencies
-pip install -r requirements.txt
+```powershell
+conda env create -f environment.yml
+conda activate gnn_benchmark
 ```
 
-> Recommended: Python 3.10+ and a CUDA-enabled GPU for training.
+To keep an existing environment, create the new one with `conda env create -f environment.yml -n gnn_benchmark_updated`. Select the new environment as your Jupyter kernel in VS Code or another frontend.
 
----
+For an NVIDIA GPU that supports the CUDA 12.6 build, install it from the official PyTorch wheel index in the activated environment.
 
-## Usage
-
-### Preprocessing
-
-```bash
-python scripts/preprocess.py --input <raw_fmri_dir> --output <processed_data_dir>
+```powershell
+python -m pip install "torch==2.12.1+cu126" --index-url https://download.pytorch.org/whl/cu126
 ```
 
-* Extracts mean BOLD time series from each brain region
-* Computes functional connectivity matrices (edges)
-* Optional normalization and thresholding for network sparsity
+Put the OASIS-1 metadata at `data/oasis1/oasis_cross-sectional.csv` and each prepared gray-matter NIfTI volume at `data/oasis1/<session-id>/mwrc1*.nii.gz`. The session folder must match the CSV ID, such as `OAS1_0001_MR1`. The workflow expects one spatially prepared gray-matter volume per included session. To use another data directory, set `OASIS_DATA_ROOT` to the absolute path of the directory containing `oasis1/` before starting the kernel.
 
-### Training GNN Models
+## Run the notebooks
 
-```bash
-python scripts/train_gnn.py --dataset <dataset_name> --model <gnn_model> --epochs 100
-```
+1. Open `notebooks/00_setup.ipynb` to check imports, hardware, and input locations.
+2. Run `01_Data_Exploration.ipynb` to prepare metadata. The target uses CDR 0 as the negative class and valid CDR values above 0 as the positive class. Sessions with missing or invalid CDR are excluded.
+3. Run `02_Graph_Construction.ipynb` to extract regional means and build graphs. The first run may download the AAL atlas. Run `02b_Graph_Visualization.ipynb` to inspect the shared atlas adjacency.
+4. Run the comparison notebooks listed below. Start each from a fresh kernel and run all cells.
 
-* Supports GCN, GAT, GraphSAGE, and custom GNN variants
-* Configurable hyperparameters in `configs/`
+| Notebook | Models |
+| --- | --- |
+| `03_Baseline_Models.ipynb` | Majority class, SVM, random forest, logistic regression, and MLP on the regional MRI measurements |
+| `04a_GNN_MODEL_GCN.ipynb`, `04b_GNN_MODEL_GAT.ipynb` | GCN with distance weights and GAT with distance as an edge feature |
+| `5a_HybridModel.ipynb` | GCN with a second branch for regional intensity summaries |
+| `5b_HybridModel.ipynb` | Clinical-only logistic regression and GCN with a separate branch for demographics and morphometry |
 
-### Evaluation
+Run `06_Model_Comparison.ipynb` after training to generate the comparison table and figures.
 
-```bash
-python scripts/evaluate.py --model <trained_model> --dataset <test_dataset>
-```
+## Evaluation and artifacts
 
-* Metrics: Accuracy, AUC, F1-score
-* Supports **cross-site generalization experiments**
+The models use the same seeded, stratified participant splits. Twenty percent of participants are held out for testing. Validation uses twenty percent of the remaining participants. Sessions from the same participant stay in the same split. Fits for scaling and imputation use the training split. Neural models select checkpoints by validation macro F1.
 
----
+Graph construction requires every atlas-region voxel center to fall inside the scan's field of view. It records missing scans and incomplete coverage in `data/processed/graph_exclusions.csv` or the corresponding directory under `OASIS_DATA_ROOT`. This checks spatial coverage using the NIfTI affines. Check anatomical registration separately by overlaying the atlas on representative input scans.
 
-## Datasets
+Find the split manifest and per-model accuracy, balanced accuracy, macro F1, ROC AUC, average precision, and confusion matrix in `results/benchmark/<cohort-id>/`. Model reports include held-out predictions, package versions, and validation history for neural models. Model files and fitted preprocessing are in `models/benchmark/<cohort-id>/`.
 
-* **AAL Atlas**: Standardized brain parcellation
-* **Functional Connectivity Matrices**: Generated from fMRI time series
-* **Cross-site Datasets**: Used to test model generalization across sites
+The comparison notebook exports `model_comparison.csv`, `model_comparison.png`, and `model_comparison.pdf`. Balanced accuracy and macro F1 include 95% percentile bootstrap intervals from 2,000 draws. Each draw resamples participants within label groups and retains all their test sessions together. The intervals describe holdout sampling variation for the fitted models. Changed graphs, clinical metadata, or recorded package versions create a new cohort folder. After upgrading from older reports, rerun graph construction and the model notebooks, then select the new cohort in the comparison notebook.
 
-> Dataset access instructions and preprocessing notes are in `docs/`
+The evaluation is an internal OASIS-1 holdout. Existing plots, checkpoints, and reports elsewhere in the repository were produced by earlier experiments.
 
----
-
-## Experiments & Results
-
-* Baseline GNN models perform competitively against ML and CNN baselines
-* Hybrid and ensemble models improve **cross-site generalization**
-* Example summary:
-
-| Model         | Accuracy | AUC  | F1-score |
-| ------------- | -------- | ---- | -------- |
-| GCN           | 0.82     | 0.85 | 0.81     |
-| GAT           | 0.84     | 0.87 | 0.83     |
-| ML+GNN Hybrid | 0.88     | 0.91 | 0.87     |
-
-### Visualization & Analysis
-
-* Functional connectivity heatmaps
-* Graph embeddings visualized with t-SNE / PCA
-* ROC curves and metric plots available in `notebooks/`
-* Insights from experiments highlight which hybrid and ensemble configurations are most effective
-
----
-
-## Project Structure
-
-```
-brain-neurological-disease-gnn-benchmark/
-├── data/                  # Raw and preprocessed datasets
-├── models/                # GNN/CNN/ML model definitions
-├── notebooks/             # Analysis & visualization notebooks
-├── scripts/               # Preprocessing and training scripts
-├── docs/                  # Documentation, references, and experimental results
-├── configs/               # Training and hyperparameter configs
-├── requirements.txt       # Python dependencies
-└── README.md
-```
-
----
-
-## Future Work
-
-* Incorporate **multi-modal data** (structural + functional MRI)
-* Explore **self-supervised GNN architectures**
-* Extend ensemble strategies and mixture-of-experts models
-* Integration with clinical metadata for improved predictive power
-
----
+The comparison workflow and graph training updates used guidance from [Kassis, Agarwal, He, Patel, and Brueckner, *Scientific Agent Skills* (2026)](https://arxiv.org/abs/2609.00065).
 
 ## Contributing
 
-Contributions are welcome!
+Open a focused pull request that describes the affected experiment and the notebooks you ran. Include the cohort ID when reporting metrics and keep OASIS data and subject-level outputs out of commits.
 
-* Fork the repository
-* Create a new branch for your feature/experiment
-* Submit a pull request
-
----
-
-## References
-
-* GPT AI Assisted README doc. Generated
-* Automated Anatomical Labeling (AAL) Atlas
-* Relevant GNN literature for neurological disease detection (see `docs/References.md`)
-* Preprocessing and analysis notes in `docs/`
-
----
-
-## License
-
-MIT License – see [LICENSE](LICENSE) for details.
+Run the reporting regression test with `python -m unittest discover -s tests`.
