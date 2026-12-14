@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "jupyter-notebook": {
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "computedHash": "1c916a3da1adb570021712959aa51f992ed8f9c1de50b79f5eca43fffb0a2c4e",
+      "skillPath": "skills/.curated/jupyter-notebook/SKILL.md",
+      "source": "openai/skills",
+      "sourceType": "github"
+    },
+    "scientific-visualization": {
+      "commit": "157fc7be3a4b6784821be0b58fa19d69b26990e0",
+      "computedHash": "a9ea119baafe77128193200a93acf35f56ce8c52038253a4bcef4f0da41e7e70",
+      "skillPath": "skills/scientific-visualization/SKILL.md",
+      "source": "K-Dense-AI/scientific-agent-skills",
+      "sourceType": "github"
+    },
+    "torch-geometric": {
+      "commit": "157fc7be3a4b6784821be0b58fa19d69b26990e0",
+      "computedHash": "368a33138a6b24f590dea6918a8cad721bed737afb33926b87ca4297076a0c93",
+      "skillPath": "skills/torch-geometric/SKILL.md",
+      "source": "K-Dense-AI/scientific-agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
