@@ -19,7 +19,48 @@ For an NVIDIA GPU that supports the CUDA 12.6 build, install it from the officia
 python -m pip install "torch==2.12.1+cu126" --index-url https://download.pytorch.org/whl/cu126
 ```
 
-Put the OASIS-1 metadata at `data/oasis1/oasis_cross-sectional.csv` and each prepared gray-matter NIfTI volume at `data/oasis1/<session-id>/mwrc1*.nii.gz`. The session folder must match the CSV ID, such as `OAS1_0001_MR1`. The workflow expects one spatially prepared gray-matter volume per included session. To use another data directory, set `OASIS_DATA_ROOT` to the absolute path of the directory containing `oasis1/` before starting the kernel.
+### Download the OASIS-1 data
+
+- **Clinical metadata.** Download [`oasis_cross-sectional.csv`](https://www.nitrc.org/frs/download.php/6348/oasis_cross-sectional.csv). It provides the session IDs and Clinical Dementia Rating (CDR) labels. If you already have the main cross-sectional workbook, export its worksheet as `oasis_cross-sectional.csv`. [Official OASIS-1 download page](https://sites.wustl.edu/oasisbrains/home/oasis-1/)
+- **Preprocessed MRI maps.** Download [`archive_dartel.tgz`](https://www.nitrc.org/frs/download.php/6364/archive_dartel.tgz), listed as **Oasis cross-sectional: BET + SPM8 segment + DARTEL normalization**. Extract it and keep the `mwrc1*.nii.gz` gray-matter map for each session. The raw MRI discs, FreeSurfer archives, and reliability spreadsheet are optional for this workflow. [NITRC file list](https://www.nitrc.org/frs/?group_id=728)
+
+Place the extracted subject folders directly beside the CSV. Each subject folder must match a CSV session ID and contain one gray-matter map.
+
+```text
+data/oasis1/
+├── oasis_cross-sectional.csv
+└── OAS1_0001_MR1/
+    └── mwrc1OAS1_0001_MR1_mpr_anon_fslswapdim_bet.nii.gz
+```
+
+For Colab or a custom data location, set `OASIS_DATA_ROOT` to the absolute path of the parent of `oasis1/` before running the project notebooks.
+
+### Google Colab
+
+Select a **GPU** under **Runtime → Change runtime type** for neural training. Opening a notebook from GitHub still requires a checkout of the project modules in the runtime. Run this preparation cell before the project notebooks. Adjust the Drive data path to the folder that contains your `oasis1/` directory.
+
+```python
+import os
+from pathlib import Path
+import subprocess
+from google.colab import drive
+
+drive.mount("/content/drive")
+repo = Path("/content/brain-neurological-disease-gnn-benchmark")
+if not repo.exists():
+    subprocess.run([
+        "git", "clone",
+        "https://github.com/rakeshkarmaker/brain-neurological-disease-gnn-benchmark.git",
+        str(repo),
+    ], check=True)
+os.chdir(repo)
+os.environ["OASIS_DATA_ROOT"] = "/content/drive/MyDrive/oasis-benchmark/data"
+os.environ["OASIS_RUNS_ROOT"] = "/content/drive/MyDrive/oasis-benchmark/runs"
+```
+
+Run `00_setup.ipynb` to install the additional Colab dependencies and check the device. Keep Colab's PyTorch installation. The local Conda setup installs a CPU wheel by default. A build ending in `+cpu` cannot use an NVIDIA GPU. If you already replaced PyTorch, reconnect to a fresh GPU runtime and rerun the preparation and setup cells. Expect `CUDA Available: True` before GPU training.
+
+If Colab opens a separate runtime for another notebook, repeat the preparation cell and the dependency install cell from `00_setup`. The Drive runs directory lets that notebook continue the existing run. Use `START_NEW_RUN = False` if you rerun all setup cells to resume.
 
 ## Run the notebooks
 
