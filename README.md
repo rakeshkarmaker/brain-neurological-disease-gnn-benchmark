@@ -37,7 +37,7 @@ For Colab or a custom data location, set `OASIS_DATA_ROOT` to the absolute path 
 
 ### Google Colab
 
-Select a **GPU** under **Runtime → Change runtime type** for neural training. Opening a notebook from GitHub still requires a checkout of the project modules in the runtime. Run this preparation cell before the project notebooks. Adjust the Drive data path to the folder that contains your `oasis1/` directory.
+Select a **GPU** under **Runtime → Change runtime type** for neural training. The first cell of `00_setup.ipynb` clones the `redemption` branch, mounts Drive, and checks the data layout. For manual setup in a fresh runtime, use the cell below. Adjust the Drive data path to the folder that contains your `oasis1/` directory.
 
 ```python
 import os
@@ -46,13 +46,15 @@ import subprocess
 from google.colab import drive
 
 drive.mount("/content/drive")
-repo = Path("/content/brain-neurological-disease-gnn-benchmark")
+repo = Path("/content/brain-neurological-disease-gnn-benchmark-redemption")
 if not repo.exists():
     subprocess.run([
-        "git", "clone",
+        "git", "clone", "--depth", "1", "--single-branch", "--branch", "redemption",
         "https://github.com/rakeshkarmaker/brain-neurological-disease-gnn-benchmark.git",
         str(repo),
     ], check=True)
+if not (repo / "benchmark" / "runs.py").is_file():
+    raise FileNotFoundError(f"Missing benchmark/runs.py in the redemption checkout at {repo}")
 os.chdir(repo)
 os.environ["OASIS_DATA_ROOT"] = "/content/drive/MyDrive/oasis-benchmark/data"
 os.environ["OASIS_RUNS_ROOT"] = "/content/drive/MyDrive/oasis-benchmark/runs"
