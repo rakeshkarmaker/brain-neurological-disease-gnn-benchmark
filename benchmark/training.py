@@ -35,18 +35,19 @@ def predict(model, loader, device):
 
 
 def train_classifier(name, build_model, partitions, run, *, epochs=100, patience=20,
-                     objective=None, experiment=None):
+                     objective=None, experiment=None, diagnostics=None):
     run.require_open()
     if epochs < 1 or patience < 1:
         raise ValueError("epochs and patience must be positive")
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
+    seed = run.settings.get("train_seed", SEED)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train, validation, test = partitions
     use_cuda = device.type == "cuda"
     train_loader = DataLoader(train, batch_size=16, pin_memory=use_cuda, shuffle=True,
-                              generator=torch.Generator().manual_seed(SEED))
+                              generator=torch.Generator().manual_seed(seed))
     validation_loader = DataLoader(validation, batch_size=16, pin_memory=use_cuda)
     test_loader = DataLoader(test, batch_size=16, pin_memory=use_cuda)
     model = build_model().to(device)
@@ -85,6 +86,7 @@ def train_classifier(name, build_model, partitions, run, *, epochs=100, patience
     torch.save(best_state, run.checkpoints / f"{name}.pt")
     training = {
         "device": str(device),
+        "seed": seed,
         "best_epoch": best_epoch,
         "epoch_budget": epochs,
         "patience": patience,
@@ -92,6 +94,10 @@ def train_classifier(name, build_model, partitions, run, *, epochs=100, patience
     }
     if experiment is not None:
         training["experiment"] = experiment
+    if diagnostics is not None:
+        model.eval()
+        with torch.inference_mode():
+            training["holdout_diagnostics"] = diagnostics(model, test_loader, device)
     metrics = record_metrics(name, run, *predict(model, test_loader, device), training=training)
     print(f"{name} test metrics (checkpoint epoch {best_epoch}): {metrics}")
     return metrics

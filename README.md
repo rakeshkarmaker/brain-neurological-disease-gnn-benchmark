@@ -37,7 +37,7 @@ For Colab or a custom data location, set `OASIS_DATA_ROOT` to the absolute path 
 
 ### Google Colab
 
-Select a **GPU** under **Runtime → Change runtime type** for neural training. The first cell of `00_setup.ipynb` clones the `redemption` branch, mounts Drive, and checks the data layout. For manual setup in a fresh runtime, use the cell below. Adjust the Drive data path to the folder that contains your `oasis1/` directory.
+Select a **GPU** under **Runtime → Change runtime type** for neural training. The first cell of `00_setup.ipynb` clones or fast-forwards the `redemption` branch, mounts Drive, and checks the data layout. For manual setup in a fresh runtime, use the cell below. Adjust the Drive data path to the folder that contains your `oasis1/` directory.
 
 ```python
 import os
@@ -64,6 +64,10 @@ Run `00_setup.ipynb` to install the additional Colab dependencies and check the 
 
 If Colab opens a separate runtime for another notebook, repeat the preparation cell and the dependency install cell from `00_setup`. The Drive runs directory lets that notebook continue the existing run. Use `START_NEW_RUN = False` if you rerun all setup cells to resume.
 
+Open the notebook and check out the Python modules from the same revision. If Colab already imported benchmark modules before a checkout update, restart the session and rerun setup from the top so Python loads the updated files.
+
+To run an unpublished revision in Colab, extract the matching notebooks, `benchmark/`, `config/`, and `environment.yml` into one directory under `/content`. Set `OASIS_REPO_ROOT` to that directory before running the first setup cell. The dataset and output directories continue to use the existing Drive paths.
+
 ## Run the notebooks
 
 1. Run `notebooks/00_setup.ipynb` to check the environment and start a numbered run. Leave `START_NEW_RUN = True` for a new run or set it to `False` to resume the latest open run.
@@ -74,23 +78,23 @@ If Colab opens a separate runtime for another notebook, repeat the preparation c
 | Notebook | Models |
 | --- | --- |
 | `03_Baseline_Models.ipynb` | Majority class, SVM, random forest, logistic regression, and MLP on the regional MRI measurements |
-| `04a_GNN_MODEL_GCN.ipynb`, `04b_GNN_MODEL_GAT.ipynb` | GCN with distance weights and GAT with distance as an edge feature |
-| `5a_HybridModel.ipynb` | GCN with a second branch for regional intensity summaries |
-| `5b_HybridModel.ipynb` | Clinical-only logistic regression and GCN with a separate branch for demographics and morphometry |
+| `04a_GNN_MODEL_GCN.ipynb`, `04b_GNN_MODEL_GAT.ipynb` | Weighted GCN, matched GCN with self-loops only, and GAT with distance as an edge feature |
+| `5a_HybridModel.ipynb` | Summaries-only MLP and GCN with a second branch for the same regional intensity summaries |
+| `5b_HybridModel.ipynb` | Age-only, demographics-only, morphometry-only, and combined logistic regressions, plus the GCN with the combined features |
 
 Run `06_Model_Comparison.ipynb` after training to generate the main comparison table and figures. It finalizes a baseline-only run once the required artifacts are in place. New runs include the TERM and HACL continuation by default and stay open until the `08` comparison. To run only the original benchmark, set `INCLUDE_TERM_HACL = False` in `00_setup.ipynb`.
 
 ## OASIS-1 TERM and HACL continuation
 
-Run `07_a_GCN_Reference.ipynb`, `07_b_GCN_TERM.ipynb`, `07_c_GCN_HACL.ipynb`, and `07_d_GCN_TERM_HACL.ipynb` after `06` without starting a new run. They share the existing OASIS-1 atlas graphs, participant split, model backbone, and training protocol. The four variants isolate the fixed-atlas reference, TERM alone, HACL alone, and both together.
+Run `07_a_GCN_Reference.ipynb`, `07_b_GCN_TERM.ipynb`, `07_c_GCN_HACL.ipynb`, and `07_d_GCN_TERM_HACL.ipynb` after `06` in the same run. They share the OASIS-1 atlas graphs, participant split, GCN backbone, and training protocol. Notebook 07b runs TERM and a control with one learned scale for all atlas edges. Notebook 08 records whether the held-out predictions of the 04a GCN and 07a reference agree within tolerance.
 
-TERM learns symmetric, positive multipliers on the existing atlas-distance edges. HACL uses the AAL left and right labels and adds a diagnosis-conditioned auxiliary loss with weight 0.3. This is the OASIS-1 adaptation of the hypotheses in `research_assumption.md`. The graphs use structural MRI features and a shared atlas topology.
+TERM learns symmetric, positive multipliers on the existing atlas-distance edges. HACL adds a supervised, CDR-conditioned auxiliary loss with weight 0.3. It compares homologous left and right AAL regions before the final activation and dropout. A norm penalty discourages collapsed embeddings, and the reports record cosine similarity and low-norm pair counts by CDR class. This adapts the hypotheses in `research_assumption.md` to structural MRI with a shared atlas topology. The ablations evaluate predictive performance and learned representations. The edge weights represent atlas geometry and provide no measurement of individual brain connectivity.
 
-Run `08_TERM_HACL_Comparison.ipynb` to export the ablation CSV, PNG, and PDF into the same run folder. The CSV includes paired participant-bootstrap differences from the matched GCN for balanced accuracy and macro F1. The notebook finalizes the run when the main comparison and all four ablations have their required outputs.
+Run `08_TERM_HACL_Comparison.ipynb` to export the ablation CSV, PNG, and PDF into the same run folder. The reports include paired differences from the matched GCN, TERM versus the shared scaling control, the combined model versus each component, and the TERM–HACL interaction. Notebook 08 finalizes the run when the main comparison and all five 07 variants have their required outputs.
 
 ## Evaluation and artifacts
 
-The models use the same seeded, stratified participant splits. Twenty percent of participants are held out for testing. Validation uses twenty percent of the remaining participants. Sessions from the same participant stay in the same split. Fits for scaling and imputation use the training split. Neural models select checkpoints by validation macro F1.
+The models use the same seeded, stratified participant splits. Twenty percent of participants are held out for testing. Validation uses twenty percent of the remaining participants. Sessions from the same participant stay in the same split. Scaling and imputation are fitted on training data. Neural models select checkpoints by validation macro F1. To assess training variability, create a new run with the same `SPLIT_SEED` and a different `TRAIN_SEED` in 00. To assess split sensitivity, preselect different split seeds and run the same comparisons for each. Report each run and its seeds because these internal splits can reuse participants.
 
 Graph construction requires every atlas-region voxel center to fall inside the scan's field of view. It records missing scans and incomplete coverage in the run's `data/graph_exclusions.csv`. This checks spatial coverage using the NIfTI affines. Check anatomical registration separately by overlaying the atlas on representative input scans.
 
@@ -110,9 +114,11 @@ runs/0001_2026-12-14_15-30-00/
 
 Set `OASIS_RUNS_ROOT` before opening the notebooks to save runs somewhere else. To revisit a particular run or work on more than one open run, set `OASIS_RUN_ID` in the kernel environment to its exact folder name. Clear that variable to return to the latest run. Completed runs are read-only through the notebook workflow. The original OASIS scans remain in the shared input directory.
 
-The comparison exports `model_comparison.csv`, `model_comparison.png`, and `model_comparison.pdf`. Balanced accuracy and macro F1 include 95% percentile bootstrap intervals from 2,000 draws. Each draw resamples participants within label groups and retains all their test sessions together. The intervals describe holdout sampling variation for the fitted models. Once model training starts, start a new run to change graphs, clinical metadata, or recorded package versions.
+Notebook 06 also exports `model_contrasts.csv` and `age_matched_sensitivity.csv`. The latter reuses the fitted models and matches opposite CDR labels within three years of age, using at most one age-observed holdout session per participant. Interpret those results alongside the matched pair count and the primary full-holdout results.
 
-The evaluation is an internal OASIS-1 holdout. Existing plots, checkpoints, and reports elsewhere in the repository were produced by earlier experiments.
+Balanced accuracy, macro F1, and ROC AUC include 95% percentile bootstrap intervals from 2,000 draws. Each draw resamples participants within label groups and retains all their test sessions together. Paired comparisons reuse those draws across models. The intervals describe holdout sampling variation for fixed fitted models. Start a new run in 00 to use this protocol with updated graphs and controls. Existing completed runs retain their original reports.
+
+The evaluation is exploratory on the internal OASIS-1 holdout because these controls were added after reviewing earlier results from it. Existing plots, checkpoints, and reports elsewhere in the repository were produced by earlier experiments.
 
 The comparison workflow and graph training updates used guidance from [Kassis, Agarwal, He, Patel, and Brueckner, *Scientific Agent Skills* (2026)](https://arxiv.org/abs/2609.00065).
 

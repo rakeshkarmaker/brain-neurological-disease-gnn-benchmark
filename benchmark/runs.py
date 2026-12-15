@@ -12,6 +12,7 @@ from tempfile import mkstemp
 from config.paths import BASE_DIR, RUNS_DIR
 
 RUN_NAME = re.compile(r"(\d{4,})_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+DEFAULT_SEED = 42
 
 
 def write_json(path, payload):
@@ -64,8 +65,12 @@ class Run:
         return (self.directory / "completed.json").is_file()
 
     @property
+    def settings(self):
+        return json.loads((self.directory / "run.json").read_text(encoding="utf-8"))
+
+    @property
     def includes_ablations(self):
-        return json.loads((self.directory / "run.json").read_text(encoding="utf-8")).get("term_hacl", False)
+        return self.settings.get("term_hacl", False)
 
     def require_open(self, *, preparing=False):
         if self.is_complete:
@@ -74,7 +79,9 @@ class Run:
             raise RuntimeError("Training has started for this run. Start a new run to rebuild its inputs.")
 
 
-def start_run(*, term_hacl=False):
+def start_run(*, term_hacl=False, split_seed=DEFAULT_SEED, train_seed=DEFAULT_SEED):
+    if any(type(seed) is not int or not 0 <= seed < 2**32 for seed in (split_seed, train_seed)):
+        raise ValueError("Split and training seeds must be integers from 0 through 2**32 - 1.")
     root = Path(RUNS_DIR)
     sequence = root / ".sequence"
     sequence.mkdir(parents=True, exist_ok=True)
@@ -97,6 +104,7 @@ def start_run(*, term_hacl=False):
     copyfile(Path(BASE_DIR) / "environment.yml", run.directory / "environment.yml")
     write_json(run.directory / "run.json", {
         "number": number, "started_at": now.isoformat(), "term_hacl": term_hacl,
+        "split_seed": split_seed, "train_seed": train_seed,
     })
     return run
 

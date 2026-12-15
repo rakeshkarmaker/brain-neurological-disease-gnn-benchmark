@@ -16,9 +16,8 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 
-from benchmark.runs import write_json
+from benchmark.runs import DEFAULT_SEED as SEED, write_json
 
-SEED = 42
 VERSIONED_PACKAGES = ("numpy", "pandas", "scikit-learn", "torch", "torch-geometric")
 
 
@@ -29,7 +28,7 @@ def participant_id(session_id):
     return match.group(1)
 
 
-def split_sessions(labels_by_session):
+def split_sessions(labels_by_session, *, seed=SEED):
     labels_by_participant = {}
     for session, label in sorted(labels_by_session.items()):
         participant = participant_id(session)
@@ -39,11 +38,11 @@ def split_sessions(labels_by_session):
 
     participants = list(labels_by_participant)
     development, test = train_test_split(
-        participants, test_size=0.2, random_state=SEED,
+        participants, test_size=0.2, random_state=seed,
         stratify=[labels_by_participant[p] for p in participants],
     )
     train, validation = train_test_split(
-        development, test_size=0.2, random_state=SEED,
+        development, test_size=0.2, random_state=seed,
         stratify=[labels_by_participant[p] for p in development],
     )
     splits = {
@@ -63,19 +62,21 @@ def benchmark_partitions(graphs, run):
     if len(by_session) != len(graphs):
         raise ValueError("Duplicate graph session IDs")
     labels = {session: graph.y.item() for session, graph in by_session.items()}
-    splits = split_sessions(labels)
+    settings = run.settings
+    split_seed = settings.get("split_seed", SEED)
+    splits = split_sessions(labels, seed=split_seed)
     graph_digest = hashlib.sha256()
     for session, graph in sorted(by_session.items()):
         graph_digest.update(session.encode())
         tensors = (graph.x, graph.edge_index, graph.edge_attr)
-        if "hemisphere" in graph:
-            tensors += (graph.hemisphere,)
+        tensors += tuple(graph[key] for key in ("hemisphere", "homologous_pair") if key in graph)
         for tensor in tensors:
             array = tensor.detach().cpu().contiguous().numpy()
             graph_digest.update(repr((array.shape, array.dtype.str)).encode())
             graph_digest.update(array.tobytes())
     manifest = {
-        "seed": SEED,
+        "seed": split_seed,
+        "train_seed": settings.get("train_seed", SEED),
         "labels": labels,
         "splits": splits,
         "input_fingerprints": {

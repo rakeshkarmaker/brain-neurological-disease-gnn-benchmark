@@ -2,6 +2,8 @@
 
 **Complete Pipeline: TERM + GNN + HACL for Brain Disease Classification**
 
+The current benchmark uses OASIS-1 structural MRI and a shared AAL atlas-distance graph. See the [OASIS-1 benchmark workflow](README.md#oasis-1-term-and-hacl-continuation) for the implemented controls and supervised, CDR-conditioned HACL. The ABIDE design and AUC targets below are research proposals.
+
 A runnable PyTorch Geometric pipeline for brain disease classification (ABIDE autism dataset) using **TERM** (Topological Edge Reweighting Module), GNN backbones (GCN/GAT/SAGE), and **HACL** (Hemisphere-Aware Contrastive Loss).
 
 ---

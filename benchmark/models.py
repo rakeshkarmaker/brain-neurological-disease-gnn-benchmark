@@ -20,6 +20,15 @@ class RegionalMLP(nn.Module):
         return self.layers((regions - self.mean) / self.scale)
 
 
+class RegionalSummaryMLP(nn.Module):
+    def __init__(self, feature_count):
+        super().__init__()
+        self.layers = nn.Sequential(nn.Linear(feature_count, 32), nn.ReLU(), nn.Linear(32, 2))
+
+    def forward(self, data):
+        return self.layers(data.graph_features)
+
+
 class TopologicalEdgeReweighting(nn.Module):
     """Learn symmetric positive multipliers of the atlas-distance edge weights."""
 
@@ -37,8 +46,11 @@ class TopologicalEdgeReweighting(nn.Module):
 
 
 class BrainGCN(nn.Module):
-    def __init__(self, in_channels=1, graph_features=0, dropout=0.5, *, term=False):
+    def __init__(self, in_channels=1, graph_features=0, dropout=0.5, *, edge_mode="fixed"):
         super().__init__()
+        if edge_mode not in {"fixed", "term", "uniform", "self_only"}:
+            raise ValueError(f"Unknown edge mode: {edge_mode}")
+        self.edge_mode = edge_mode
         self.convs = nn.ModuleList([
             GCNConv(in_channels, 64), GCNConv(64, 64), GCNConv(64, 64),
         ])
@@ -48,7 +60,11 @@ class BrainGCN(nn.Module):
         if graph_features:
             self.feature_branch = nn.Sequential(nn.Linear(graph_features, 32), nn.ReLU())
         self.classifier = nn.Linear(128 + (32 if graph_features else 0), 2)
-        self.edge_reweighting = TopologicalEdgeReweighting(in_channels) if term else None
+        # Initialize TERM without advancing the backbone's CPU dropout stream.
+        with torch.random.fork_rng(devices=[]):
+            self.edge_reweighting = TopologicalEdgeReweighting(in_channels) if edge_mode == "term" else None
+        if edge_mode == "uniform":
+            self.edge_scale = nn.Parameter(torch.zeros(()))
 
     def forward(self, data):
         logits, _ = self.forward_with_embeddings(data)
@@ -56,15 +72,20 @@ class BrainGCN(nn.Module):
 
     def forward_with_embeddings(self, data):
         x = data.x
-        weights = data.edge_attr.reshape(-1)
+        edge_index, weights = data.edge_index, data.edge_attr.reshape(-1)
         if self.edge_reweighting is not None:
-            weights = self.edge_reweighting(x, data.edge_index, weights)
+            weights = self.edge_reweighting(x, edge_index, weights)
+        elif self.edge_mode == "uniform":
+            weights = weights * (2 * self.edge_scale.sigmoid())
+        elif self.edge_mode == "self_only":
+            edge_index, weights = edge_index[:, :0], weights[:0]
         for conv, norm in zip(self.convs, self.norms):
-            x = self.dropout(norm(conv(x, data.edge_index, edge_weight=weights)).relu())
+            node_embeddings = norm(conv(x, edge_index, edge_weight=weights))
+            x = self.dropout(node_embeddings.relu())
         embedding = torch.cat([global_mean_pool(x, data.batch), global_max_pool(x, data.batch)], dim=1)
         if self.feature_branch is not None:
             embedding = torch.cat([embedding, self.feature_branch(data.graph_features)], dim=1)
-        return self.classifier(embedding), x
+        return self.classifier(embedding), node_embeddings
 
 
 class BrainGAT(nn.Module):
